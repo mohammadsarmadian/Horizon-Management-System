@@ -1,0 +1,272 @@
+# Installing Horizon Monitor on Ubuntu - a complete walkthrough from zero
+
+This is a step-by-step guide for going from a blank Ubuntu Server to a
+working Horizon Monitor portal. It explains every prompt `install.sh`
+asks and what to answer. If you just want the short version, see the
+`## Installation` section in the main `README.md` - this document is the
+long version, for a first-time install.
+
+For upgrading an existing install instead, see `README.md`'s "Upgrading
+an existing install" section and use `update.sh`, not this guide.
+
+---
+
+## 1. What you need before you start
+
+**The server**
+
+- **Ubuntu Server 22.04 LTS or 24.04 LTS**, 64-bit (the appliance build in
+  `appliance/` targets 24.04 specifically, but `install.sh` works on
+  either). A minimal/standard server install is fine - no desktop
+  environment needed.
+- 2 vCPUs / 4GB RAM / 20GB disk is comfortable for most environments.
+  This portal is lightweight - the collector and batch runner are small
+  Perl processes, and MariaDB's footprint stays modest even with months
+  of session history retained.
+- Outbound internet access, at least during install - `apt-get` needs to
+  reach your distro's package mirrors, `pip3` needs PyPI, and (if you
+  keep the default "yes" to Remote Session) `npm` needs to reach the npm
+  registry to install MeshCentral. A fully air-gapped install is possible
+  but means pre-staging all of those packages yourself - outside the
+  scope of this guide.
+- A **DNS name** that resolves to this server, which is what people will
+  actually type into a browser (e.g. `horizon-monitor.yourdomain.local`).
+  A bare IP address works too, but a real name is what a TLS certificate
+  gets issued for, and it's what MeshCentral's own Origin-header check
+  needs to match exactly (see step 5 below) if you keep Remote Session
+  enabled.
+
+**What the portal needs to reach, and what needs to reach it**
+
+| Direction | Host | Port | What for |
+|---|---|---|---|
+| Inbound | this server | 80/443 | Admins/helpdesk opening the portal in a browser |
+| Inbound (optional) | this server | 4430 | Remote Session - MeshCentral's own web console/agent connections |
+| Outbound | Horizon Connection Server | 443 | The background collector's REST API polling |
+| Outbound (optional) | each VDI/RDS machine | 5985/5986 | WinRM transport (default) - FSLogix/GPO/Event Log/Processes/RDP/Actions |
+| Outbound (optional) | vCenter | 443 | Only if you configure vCenter integration in Settings |
+| Outbound (optional) | DEM archive file share | 445 (SMB) | Only if you configure a DEM archive share in Settings |
+
+If each VDI/RDS machine will use the optional **Horizon Monitor Agent**
+transport instead of WinRM, the direction reverses for that machine: the
+Agent calls *out* to this portal over 443, so nothing needs to be opened
+*into* the VDI network for it - see `README.md`'s "Horizon Monitor Agent"
+section once you're past this guide.
+
+**A Horizon service account**
+
+Create (or ask your Horizon admin to create) an AD account with the
+**Read Only Administrator** role in Horizon Console. This is the account
+the background collector authenticates to the Connection Server's REST
+API with - it only ever reads session/machine/pool data, it is never used
+to run any action against a session. Have its username, password, and AD
+domain ready before you start `install.sh`, since it asks for them
+directly.
+
+---
+
+## 2. Prepare the server
+
+Update the base system and set a proper hostname if you haven't already:
+
+```bash
+sudo apt-get update && sudo apt-get -y upgrade
+sudo hostnamectl set-hostname horizon-monitor
+```
+
+If this server's own `hostname -f` doesn't resolve to the DNS name you
+actually intend to use (common on a VM cloned from a template), either
+fix that in DNS/`/etc/hosts` now, or plan to pass `MC_HOSTNAME=` when you
+run the installer in step 4 - `install.sh` explains this again right
+before it would matter.
+
+Reboot if the upgrade pulled in a new kernel:
+
+```bash
+sudo reboot
+```
+
+---
+
+## 3. Get the source
+
+Either clone this repository, or extract the release tarball you were
+given:
+
+```bash
+git clone <this repository's URL> horizon-monitor-web
+cd horizon-monitor-web
+```
+
+```bash
+# ...or, from a release tarball instead:
+tar -xzf horizon-monitor-web-vX.Y.Z.tar.gz
+cd horizon-monitor-web
+```
+
+---
+
+## 4. Run the installer
+
+```bash
+sudo bash install.sh
+```
+
+`install.sh` is fully interactive - it asks everything it needs up front,
+then runs unattended. Here's what each prompt means and what to answer:
+
+**Basic settings**
+
+- **"Public hostname for this portal"** - the DNS name from step 1 (e.g.
+  `horizon-monitor.yourdomain.local`). This becomes the Apache
+  `ServerName` and, if you enable HTTPS, the certificate's subject name.
+- **"How should the web page reach the Horizon Connection Server?"** -
+  the Connection Server's own FQDN, e.g. `horizon.yourdomain.local`.
+- **Horizon service account username / password / domain** - the
+  Read Only Administrator account from step 1.
+- **"Verify the Connection Server's TLS certificate?"** - leave this on
+  (`Y`) unless you're pointing at a lab Connection Server with a
+  self-signed certificate it doesn't already trust; turning it off skips
+  certificate validation on that one connection, so prefer fixing trust
+  properly for a production deployment.
+- **"How often should it poll Horizon, in minutes?"** - `5` is a
+  reasonable default; this is how often the background collector
+  refreshes session/machine/health data. You can change this later by
+  editing the systemd timer directly (see `README.md`'s note on why this
+  deliberately isn't a Settings-page option).
+
+**Database settings**
+
+- **Database name / app user** - defaults (`horizon_monitor` /
+  `hzn_web`) are fine unless you already have something else using those
+  names on this server.
+- **Password for that database user** - pick a strong one; `install.sh`
+  creates the MariaDB user and database for you.
+
+**Initial portal admin account**
+
+- This is a login for **this website only** - entirely separate from any
+  Horizon/AD account. Pick a username and a password (minimum 8
+  characters); you'll use this to log in once the install finishes.
+
+**HTTPS**
+
+- **"Enable HTTPS?"** - yes, strongly recommended (login passwords
+  shouldn't travel in the clear). You're then asked to choose between:
+  - **A self-signed certificate** (the default if you answer anything
+    other than explicitly requesting Let's Encrypt) - works immediately,
+    but browsers show a trust warning until you replace it with a real
+    one later from **Settings -> TLS Certificate** (see
+    `README.md`'s "Getting a real TLS certificate" section once you're
+    logged in).
+  - **Let's Encrypt via certbot** - only works if this server already has
+    a public DNS name pointing at it and port 80 reachable from the
+    internet for the ACME challenge. You'll be asked for an email address
+    for renewal notices.
+
+From here, `install.sh` runs unattended for a few minutes: it installs
+Apache2, MariaDB, Perl + the CGI modules, Python (for the WinRM/vCenter
+helper scripts), and - unless you interrupt it - a self-hosted
+**MeshCentral** server for the optional Remote Session feature (this
+downloads Node.js 20.x and the `meshcentral` npm package; it's entirely
+optional and a failure here never aborts the rest of the install). It
+then creates the database schema, deploys the application files to
+`/var/www/horizon-monitor`, writes `/etc/horizon-monitor/config.pl`,
+creates your first environment ("Environment 1") from the Connection
+Server details you entered, creates your admin login, configures the
+Apache vhost and certificate, and enables the two systemd timers that
+keep data flowing (`horizon-collector.timer` and
+`horizon-batch-runner.timer`).
+
+At the end it prints a summary with the exact URL to open and what's
+still left to configure from the browser.
+
+---
+
+## 5. First login
+
+Open the URL `install.sh` printed (e.g. `https://horizon-monitor.yourdomain.local/`)
+and log in with the admin username/password you just created. If you
+used a self-signed certificate, accept your browser's trust warning
+(and plan to install a real one from **Settings -> TLS Certificate** when
+convenient).
+
+The Dashboard will already show Horizon session data - `install.sh` runs
+the collector once immediately so you're not staring at an empty page.
+
+---
+
+## 6. Finish configuration from Settings (no shell access needed)
+
+Everything below is done entirely from the browser, under the admin-only
+**Settings** page - see the corresponding sections in the main `README.md`
+for the full detail on each:
+
+- **AD/WinRM service account** - needed for FSLogix/GPO/Event
+  Log/Processes/logon-timing/RDP and Actions (Log Off, Restart, Run
+  Script, ...) against each VDI/RDS machine. See README's "Setting up the
+  AD/WinRM service account". (Skip this entirely if every machine will
+  instead use the Horizon Monitor Agent - see below.)
+- **DEM archive share** - only if you use VMware/Omnissa DEM; just the
+  UNC path and a service account, the portal mounts it for you. See
+  README's "Setting up the DEM archive share".
+- **vCenter integration** - optional, only needed to extend "Top Issues"
+  coverage beyond Horizon's own audit log.
+- **Remote Session (MeshCentral)** - if you kept the default "yes" during
+  install, a MeshCentral server is already running at the URL `install.sh`
+  printed. One manual, one-time step remains (MeshCentral itself requires
+  it - there's no way to script around it): open that URL in a browser
+  and register the username `admin`, which MeshCentral automatically
+  makes the site admin. Then re-run `sudo bash update.sh` (safe, changes
+  nothing else) - it detects that account and finishes wiring up the
+  device group and automation account, printing what to paste into
+  **Settings -> Remote Session**.
+- **Horizon Monitor Agent** (optional alternative to WinRM) - a small,
+  self-updating Windows service you install on VDI/RDS machines instead
+  of (or alongside) WinRM, useful where opening 5985/5986 inbound isn't
+  desirable. See README's "Horizon Monitor Agent" section for how to
+  build/deploy it and switch an environment's data source to Agent in
+  Settings.
+- **A real TLS certificate**, once you have one from your CA, replacing
+  the self-signed one `install.sh` generated - see README's "Getting a
+  real TLS certificate".
+
+---
+
+## 7. Checking it's actually working
+
+```bash
+# Is the collector running on schedule?
+sudo systemctl status horizon-collector.timer
+sudo journalctl -u horizon-collector.service -n 50
+
+# Is the batch runner (Script Library "Run now") up?
+sudo systemctl status horizon-batch-runner.timer
+
+# Apache's own portal-specific logs:
+sudo tail -f /var/log/apache2/horizon-monitor-*.log
+
+# Database reachable, schema present?
+sudo mysql -u root horizon_monitor -e "SHOW TABLES;"
+```
+
+If the Dashboard shows no sessions at all, check
+`journalctl -u horizon-collector.service` first - the most common causes
+are a wrong Connection Server FQDN/credentials, or `Verify the Connection
+Server's TLS certificate` being left on against a Connection Server whose
+certificate isn't actually trusted by this box yet.
+
+---
+
+## 8. Next steps
+
+- **Upgrading later**: don't re-run `install.sh` against an existing
+  install. Use `sudo bash update.sh` from a newer copy of this package -
+  it preserves your config and database, applies only what changed, and
+  takes a backup first. See README's "Upgrading an existing install".
+- **Adding a second Horizon environment** (a second pod, a DR site, a
+  separate customer): Settings -> Environments -> Add, entirely from the
+  browser. See README's "Multi-Environment support".
+- **Prefer a pre-built VM image instead of running a shell installer at
+  all?** See `appliance/README.md` - `appliance/build-appliance.sh`
+  produces a ready-to-import `.ova`.
