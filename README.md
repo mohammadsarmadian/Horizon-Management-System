@@ -7,6 +7,9 @@ Horizon Monitor watches your Horizon deployment end to end — active sessions, 
 
 No telemetry leaves your network. No vendor cloud. No per-seat SaaS bill. Just Apache, Perl, and MariaDB on a box you control.
 
+Video Links to see how is it working:
+https://youtu.be/3s9W2lBDUBI?si=Ud38juy3N6eGuxDG 
+
 ---
 
 ## Table of contents
