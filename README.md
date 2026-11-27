@@ -115,7 +115,7 @@ One portal can monitor more than one independent Horizon deployment — a second
 ## Installation
 
 ```bash
-git clone https://github.com/<your-org>/horizon-monitor.git
+git clone https://github.com/mohammadsarmadian/horizon-monitor.git
 cd horizon-monitor
 sudo ./install.sh
 ```
