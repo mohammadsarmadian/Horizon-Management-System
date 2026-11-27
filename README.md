@@ -115,9 +115,11 @@ One portal can monitor more than one independent Horizon deployment — a second
 ## Installation
 
 ```bash
-git clone https://github.com/mohammadsarmadian/horizon-monitor.git
-cd horizon-monitor
-sudo ./install.sh
+git clone https://github.com/mohammadsarmadian/Horizon-Management-System.git
+cd Horizon-Management-System
+tar -xzf horizon-monitor-web-v1.44.0.tar.gz
+cd horizon-monitor-web
+sudo bash install.sh
 ```
 
 `install.sh` sets up Apache, MariaDB (schema in `schema.sql`), the systemd timers for the background collector and batch runner, and (optionally) a co-located MeshCentral server. See [`README.md`](README.md) for full prerequisites, upgrade instructions (`update.sh`), and configuration reference.
