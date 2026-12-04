@@ -133,4 +133,4 @@ Released under the [MIT License](LICENSE) — free to use, modify, and deploy, c
 
 ---
 
-Built and maintained by [Campus Computer Systeme GmbH](https://github.com/<your-org>). Issues and pull requests welcome.
+Built and maintained by [Mohammad Sarmadian](https://github.com/<your-org>). Issues and pull requests welcome.
